@@ -18,9 +18,11 @@ from homeassistant.core import CoreState, HomeAssistant
 from . import YALE_ACCESS_LOCK_DISCOVERY_INFO
 
 
+@pytest.mark.parametrize("state", [CoreState.not_running, CoreState.starting])
 async def test_setup_retries_when_not_advertising_at_startup(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
+    state: CoreState,
 ) -> None:
     """Test setup is retried with a diagnostic reason when not advertising at startup."""
     entry = MockConfigEntry(
@@ -35,7 +37,7 @@ async def test_setup_retries_when_not_advertising_at_startup(
     )
     entry.add_to_hass(hass)
 
-    hass.set_state(CoreState.starting)
+    hass.set_state(state)
 
     push_lock = MagicMock()
     push_lock.start = AsyncMock(return_value=MagicMock())
@@ -58,3 +60,4 @@ async def test_setup_retries_when_not_advertising_at_startup(
         f"({YALE_ACCESS_LOCK_DISCOVERY_INFO.address}) is not advertising yet: "
         "mock reachability reason" in caplog.text
     )
+    push_lock.wait_for_first_update.assert_not_called()

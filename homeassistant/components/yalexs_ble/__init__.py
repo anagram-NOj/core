@@ -82,10 +82,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: YALEXSBLEConfigEntry) ->
     # We may already have the advertisement, so check for it.
     if service_info := async_find_existing_service_info(hass, local_name, address):
         push_lock.update_advertisement(service_info.device, service_info.advertisement)
-    elif hass.state is CoreState.starting:
-        # If we are starting and the advertisement is not found, do not delay
-        # the setup. We will wait for the advertisement to be found and then
-        # discovery will trigger setup retry.
+    elif hass.state in (CoreState.not_running, CoreState.starting):
+        # Config entries are set up during bootstrap, before the state changes
+        # from not_running to starting. If the advertisement is not found by
+        # then, do not delay startup. We will wait for the advertisement to be
+        # found and then discovery will trigger setup retry.
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="device_not_advertising",
