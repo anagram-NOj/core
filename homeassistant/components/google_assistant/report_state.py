@@ -11,10 +11,12 @@ from homeassistant.core import (
     EventStateChangedData,
     HassJob,
     HomeAssistant,
+    async_noop,
     callback,
 )
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.significant_change import create_checker
+from homeassistant.helpers.start import async_at_started
 
 from .const import DOMAIN
 from .error import SmartHomeError
@@ -40,6 +42,7 @@ def async_enable_report_state(
 ) -> CALLBACK_TYPE:
     """Enable state and notification reporting."""
     checker = None
+    unsub: CALLBACK_TYPE = async_noop
     unsub_pending: CALLBACK_TYPE | None = None
     stopped = False
     pending: dict[str, Any] = {}
@@ -183,14 +186,23 @@ def async_enable_report_state(
             event_filter=_async_entity_state_filter,
         )
 
-    unsub = async_call_later(
-        hass, INITIAL_REPORT_DELAY, HassJob(initial_report, cancel_on_shutdown=True)
-    )
+    @callback
+    def schedule_initial_report(hass: HomeAssistant) -> None:
+        """Schedule the initial report."""
+        nonlocal unsub
+        unsub = async_call_later(
+            hass, INITIAL_REPORT_DELAY, HassJob(initial_report, cancel_on_shutdown=True)
+        )
+
+    # Entities are synced once Home Assistant has started, so the delay
+    # must be counted from then for the homegraph to know about them
+    unsub_started = async_at_started(hass, schedule_initial_report)
 
     @callback
     def unsub_all():
         nonlocal stopped
         stopped = True
+        unsub_started()
         unsub()
         if unsub_pending:
             unsub_pending()

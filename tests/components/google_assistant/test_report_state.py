@@ -9,7 +9,8 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.google_assistant import error, report_state
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
 
@@ -401,3 +402,59 @@ async def test_report_state_waits_for_in_flight_report(hass: HomeAssistant) -> N
     assert mock_report.mock_calls[2][1][0] == {
         "devices": {"states": {"light.ceiling": {"on": False, "online": True}}}
     }
+
+
+async def _fire_initial_report_delay(hass: HomeAssistant) -> None:
+    """Advance time past the initial report delay."""
+    async_fire_time_changed(
+        hass, utcnow() + timedelta(seconds=report_state.INITIAL_REPORT_DELAY + 1)
+    )
+    await hass.async_block_till_done()
+
+
+async def test_initial_report_delay_counts_from_started(hass: HomeAssistant) -> None:
+    """Test the initial report is not sent until after Home Assistant started."""
+    hass.states.async_set("light.ceiling", "off")
+    hass.set_state(CoreState.not_running)
+
+    with patch.object(
+        BASIC_CONFIG, "async_report_state_all", AsyncMock()
+    ) as mock_report:
+        unsub = report_state.async_enable_report_state(hass, BASIC_CONFIG)
+        await _fire_initial_report_delay(hass)
+        assert len(mock_report.mock_calls) == 0
+
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+        assert len(mock_report.mock_calls) == 0
+
+        await _fire_initial_report_delay(hass)
+        assert len(mock_report.mock_calls) == 1
+
+    unsub()
+
+
+@pytest.mark.parametrize("started", [False, True])
+async def test_report_state_disabled_before_initial_report(
+    hass: HomeAssistant, started: bool
+) -> None:
+    """Test disabling before or after start cancels the initial report."""
+    hass.states.async_set("light.ceiling", "off")
+    hass.set_state(CoreState.not_running)
+
+    with patch.object(
+        BASIC_CONFIG, "async_report_state_all", AsyncMock()
+    ) as mock_report:
+        unsub = report_state.async_enable_report_state(hass, BASIC_CONFIG)
+        if not started:
+            unsub()
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+        if started:
+            unsub()
+
+        await _fire_initial_report_delay(hass)
+
+    assert len(mock_report.mock_calls) == 0
