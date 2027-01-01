@@ -300,3 +300,67 @@ async def test_self_referencing_rate_limited_loop_with_unlimited_template(
 
     assert "Template loop detected" in caplog.text
     assert int(hass.states.get("sensor.test").state) < 5
+
+
+async def test_rate_limited_template_recovers_after_loop_detection(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a render skipped by loop detection is applied by a later render."""
+    entity_id = "sensor.count"
+
+    async def set_unavailable(count: int) -> None:
+        """Make the given number of switches unavailable."""
+        for idx in range(5):
+            hass.states.async_set(
+                f"switch.test_{idx}", "unavailable" if idx < count else "on"
+            )
+        await hass.async_block_till_done()
+
+    async def next_minute() -> None:
+        """Let the rate limited render run."""
+        freezer.tick(timedelta(seconds=61))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    await set_unavailable(0)
+    assert await async_setup_component(
+        hass,
+        "template",
+        {
+            "template": {
+                "sensor": {
+                    "name": "count",
+                    # Iterating all states rate limits the template and tracks itself
+                    "state": (
+                        f"{{{{ states | rejectattr('entity_id', 'eq', '{entity_id}')"
+                        " | selectattr('state', 'eq', 'unavailable')"
+                        " | list | count }}"
+                    ),
+                },
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    # Let the render scheduled by the initial state run
+    await next_minute()
+
+    # Each written state schedules the next render, which then counts as a self update
+    for count in (1, 3):
+        await set_unavailable(count)
+        await next_minute()
+        assert hass.states.get(entity_id).state == str(count)
+    await set_unavailable(2)
+    await next_minute()
+    assert "Template loop detected" in caplog.text
+    assert hass.states.get(entity_id).state == "3"
+
+    # Unrelated state changes trigger new renders
+    for idx in range(3):
+        hass.states.async_set("light.unrelated", str(idx))
+        await hass.async_block_till_done()
+        await next_minute()
+
+    assert hass.states.get(entity_id).state == "2"

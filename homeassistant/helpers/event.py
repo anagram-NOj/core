@@ -1074,6 +1074,12 @@ class TrackTemplateResultInfo:
         return True
 
     @callback
+    def async_reject_updates(self, updates: list[TrackTemplateResult]) -> None:
+        """Restore the previous results, so rejected ones are reported again."""
+        for update in updates:
+            self._last_result[update.template] = update.last_result
+
+    @callback
     def _refresh(
         self,
         event: Event[EventStateChangedData] | None,

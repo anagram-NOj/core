@@ -447,6 +447,8 @@ class TemplateEntity(AbstractTemplateEntity):
                     event,
                     update.template.template,
                 )
+            if self._template_result_info:
+                self._template_result_info.async_reject_updates(updates)
             return
 
         errors = []
